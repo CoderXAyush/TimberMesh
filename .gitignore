@@ -1,0 +1,9 @@
+bin/
+data/
+*.log
+.env
+
+# Private study / interview notes — never push to GitHub
+info.md
+.idea/
+.vscode/
