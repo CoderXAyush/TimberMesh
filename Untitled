@@ -1,0 +1,49 @@
+Target Role: Principal Systems & Platform Engineer
+Project Name: TimberMesh (Distributed Observability Platform)
+Objective: Architect and implement a multi-phase, high-throughput Distributed Observability Platform to ingest, buffer, index, and tier Logs, Metrics, and Traces from microservices without impacting application runtimes.
+
+Please guide me through building this system incrementally across 5 distinct execution phases. Ensure all Go code is highly concurrent, uses explicit context propagation, avoids global state, implements dependency injection, handles OS signals gracefully, and minimizes memory allocations (zero-allocation parsing where possible).
+
+---
+
+### PHASE 1: INGESTION CORE, BUFFERING & TRACE METADATA INDEXING
+Goal: Set up the local infrastructure backbone and ingest basic telemetry.
+1. Local Infrastructure (docker-compose.yml): Set up standalone Redis, Apache Kafka (KRaft mode), and an OpenTelemetry (OTel) Collector Contrib container.
+2. OTel Collector (otel-collector-config.yaml): Configure an OTLP gRPC/HTTP receiver, a batch processor, and a Kafka exporter routing data to the `timbermesh.telemetry.raw` topic.
+3. Mock Microservice (cmd/mock-app/main.go): Build a lightweight Go HTTP "Order Service" instrumented with the OTel Go SDK. It should generate requests, create internal trace spans, and push telemetry asynchronously to the OTel collector.
+4. Aggregator Engine (cmd/aggregator/main.go): Write a highly concurrent Go Kafka consumer utilizing a worker pool pattern. It must consume from `timbermesh.telemetry.raw`, extract Trace ID, Span ID, Service Name, Duration, and Error Flags, and index this metadata in Redis (using a Hash for trace data and a Sorted Set scored by timestamp for time-series lookups).
+
+---
+
+### PHASE 2: CONTEXT PROPAGATION & MULTI-HOP SERVICE MESH
+Goal: Validate true distributed tracing across network boundaries.
+1. Multi-Service Expansion: Split the mock application into three distinct Go microservices: "API Gateway", "Auth Service", and "Inventory Service".
+2. Context Propagation: Implement W3C Trace Context propagation. When the API Gateway receives a request, it must inject trace headers into its downstream HTTP/gRPC calls to the Auth and Inventory services.
+3. Verification Endpoint: Build a small query API endpoint on the Aggregator (`/api/traces/{traceId}`) that queries Redis and returns a structured JSON tree representing the complete multi-hop execution path (the trace graph) with exact parent-child span relationships.
+
+---
+
+### PHASE 3: CUSTOM STORAGE ENGINE & COLD RETENTION LIFECYCLE
+Goal: Handle raw heavy text data efficiently using storage tiering primitives.
+1. Local Chunk Writer: Modify the Aggregator to separate heavy log messages and full trace payloads from the fast Redis metadata index. Write these raw blocks directly to local files structured by date and service hour using `bufio.Writer` and `gzip` compression.
+2. Storage Tiering Worker: Write an asynchronous background routine in Go that checks the creation timestamps of local log files. If a compressed file is older than a configurable threshold (e.g., 2 hours), upload it to a local object storage container (MinIO acting as an AWS S3 mock) and update the Redis index to point to the object storage location instead of the local file path.
+
+---
+
+### PHASE 4: CLOUD-NATIVE DEPLOYMENT & DEVOPS INFRASTRUCTURE
+Goal: Move the platform from docker-compose to a scalable Kubernetes environment.
+1. Containerization: Write multi-stage Dockerfiles utilizing `scratch` or `distroless` base images for all Go services to ensure minimum image footprints and a tight security posture.
+2. Infrastructure-as-Code (Terraform): Write Terraform scripts to provision a local cluster environment (like Kind or Minikube) or cloud network components, along with S3 buckets/MinIO storage.
+3. Kubernetes Manifests: Author K8s deployment configurations:
+   - Deploy the OTel Collector as a DaemonSet to automatically scale across every cluster node and scrape container stdout.
+   - Deploy the Mock Microservices as standard Deployments.
+   - Deploy the TimberMesh Aggregator as a horizontal scaling deployment with Prometheus metrics metrics exposed at `/metrics` to track internal consumer lag.
+
+---
+
+### PHASE 5: VERIFICATION, LOAD COMPRESSION, AND PROFILING
+Goal: Provide scripts and tooling to benchmark the entire architecture.
+1. Load Testing: Provide a load testing configuration script (using k6 or Vegeta) capable of blasting the API Gateway with 2,000+ requests per second.
+2. Performance Profiling: Instruct me on how to hook up Go's `net/http/pprof` tool to the Aggregator during this load test to identify lock contention, CPU hot paths, and memory leak vectors within our Go channel/worker architecture.
+
+Please output the directory structure first, then let's begin generating Phase 1.
