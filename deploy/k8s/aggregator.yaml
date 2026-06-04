@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aggregator
+  namespace: timbermesh
+  labels:
+    app: aggregator
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: aggregator
+  template:
+    metadata:
+      labels:
+        app: aggregator
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8090"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: aggregator
+          image: timbermesh/aggregator:latest
+          ports:
+            - containerPort: 8090
+          env:
+            - name: KAFKA_BROKERS
+              value: timbermesh-kafka:9092
+            - name: REDIS_ADDR
+              value: timbermesh-redis:6379
+            - name: S3_ENDPOINT
+              value: timbermesh-minio:9000
+            - name: CHUNK_DATA_DIR
+              value: /data/chunks
+            - name: TIERING_ENABLED
+              value: "true"
+          volumeMounts:
+            - name: chunks
+              mountPath: /data/chunks
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8090
+            initialDelaySeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8090
+            initialDelaySeconds: 5
+      volumes:
+        - name: chunks
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aggregator
+  namespace: timbermesh
+spec:
+  selector:
+    app: aggregator
+  ports:
+    - name: http
+      port: 8090
+      targetPort: 8090
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: aggregator
+  namespace: timbermesh
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: aggregator
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

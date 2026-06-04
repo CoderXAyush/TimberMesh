@@ -1,0 +1,15 @@
+# Generic multi-stage Dockerfile. Build with:
+#   docker build -f deploy/docker/Dockerfile.service --build-arg SERVICE=api-gateway -t timbermesh/api-gateway .
+ARG SERVICE
+FROM golang:1.22-alpine AS build
+ARG SERVICE
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /app ./cmd/${SERVICE}
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /app /app
+USER nonroot:nonroot
+ENTRYPOINT ["/app"]
